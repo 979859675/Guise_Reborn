@@ -86,16 +86,22 @@ jobs:
             echo "::error title=sdkmanager not found::SDK root '$sdk_root'; candidates: ${candidates:-none}"
             exit 1
           fi
-          yes | "$sdkmanager" --licenses >/dev/null 2>&1 || true
-          # compileSdk 37 / build-tools 37.0.0 are pinned in the Gradle files.
-          if ! "$sdkmanager" --install "platforms;android-37" "build-tools;37.0.0" \
-              > "$RUNNER_TEMP/android-sdk-install.log" 2>&1; then
-            details="$(tail -n 15 "$RUNNER_TEMP/android-sdk-install.log" | tr '\n' ' ' | cut -c1-3000)"
-            echo "::error title=Android SDK install failed::$details"
+          missing_packages=()
+          [[ -d "$sdk_root/platforms/android-37" ]] || missing_packages+=("platforms;android-37")
+          [[ -d "$sdk_root/build-tools/37.0.0" ]] || missing_packages+=("build-tools;37.0.0")
+          if (( ${#missing_packages[@]} > 0 )); then
+            yes | "$sdkmanager" --licenses >/dev/null 2>&1 || true
+            if ! "$sdkmanager" --install "${missing_packages[@]}" \
+                > "$RUNNER_TEMP/android-sdk-install.log" 2>&1; then
+              details="$(tr '\r' '\n' < "$RUNNER_TEMP/android-sdk-install.log" | tail -n 20 | tr '\n' ' ' | cut -c1-3000)"
+              echo "::error title=Android SDK install failed::packages=${missing_packages[*]}; $details"
+              cat "$RUNNER_TEMP/android-sdk-install.log"
+              exit 1
+            fi
             cat "$RUNNER_TEMP/android-sdk-install.log"
-            exit 1
+          else
+            echo "Android 37 platform and build-tools 37.0.0 are already installed."
           fi
-          cat "$RUNNER_TEMP/android-sdk-install.log"
           echo "SDK ready: ${ANDROID_HOME} (sdkmanager: ${sdkmanager})"
 
       - name: Unit tests
