@@ -64,16 +64,32 @@ jobs:
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
 
-      - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
-
       - name: Install SDK components required by the build
         shell: bash
         run: |
           set -euo pipefail
+          # Hosted images keep sdkmanager under a versioned cmdline-tools directory,
+          # not necessarily under cmdline-tools/latest or on PATH.
+          sdk_root="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          if [[ ! -d "$sdk_root" ]]; then
+            echo "Android SDK directory not found: $sdk_root"
+            exit 1
+          fi
+          export ANDROID_HOME="$sdk_root"
+          export ANDROID_SDK_ROOT="$sdk_root"
+          sdkmanager="$(find "$sdk_root/cmdline-tools" -type f -name sdkmanager -print 2>/dev/null | sort -V | tail -n 1)"
+          if [[ -z "$sdkmanager" && -x "$sdk_root/tools/bin/sdkmanager" ]]; then
+            sdkmanager="$sdk_root/tools/bin/sdkmanager"
+          fi
+          if [[ -z "$sdkmanager" ]]; then
+            echo "No sdkmanager found under $sdk_root/cmdline-tools"
+            find "$sdk_root" -maxdepth 4 -type f -name sdkmanager -print || true
+            exit 1
+          fi
+          yes | "$sdkmanager" --licenses >/dev/null 2>&1 || true
           # compileSdk 37 / build-tools 37.0.0 are pinned in the Gradle files.
-          sdkmanager --install "platforms;android-37" "build-tools;37.0.0"
-          echo "SDK ready: ${ANDROID_HOME}"
+          "$sdkmanager" --install "platforms;android-37" "build-tools;37.0.0"
+          echo "SDK ready: ${ANDROID_HOME} (sdkmanager: ${sdkmanager})"
 
       - name: Unit tests
         run: ./gradlew --no-daemon :app:testDebugUnitTest :ktx-xposed:testDebugUnitTest --stacktrace
