@@ -25,4 +25,18 @@ jobs:
         uses: gradle/actions/setup-gradle@v4
 
       - name: Test, build and lint
-        run: ./gradlew :app:testDebugUnitTest :ktx-xposed:testDebugUnitTest assembleDebug lintDebug
+        shell: bash
+        run: |
+          set +e
+          ./gradlew :app:testDebugUnitTest :ktx-xposed:testDebugUnitTest assembleDebug lintDebug --stacktrace \
+            > "$RUNNER_TEMP/android-ci-gradle.log" 2>&1
+          status=$?
+          cat "$RUNNER_TEMP/android-ci-gradle.log"
+          if [[ $status -ne 0 ]]; then
+            details="$(grep -E -A5 -B2 'What went wrong:|Execution failed for task|Could not resolve|Could not find|Compilation error|error:' "$RUNNER_TEMP/android-ci-gradle.log" | tail -n 18 | tr '\n' ' ' | cut -c1-4000)"
+            if [[ -z "$details" ]]; then
+              details="$(tail -n 18 "$RUNNER_TEMP/android-ci-gradle.log" | tr '\n' ' ' | cut -c1-4000)"
+            fi
+            echo "::error title=Gradle failure::$details"
+            exit "$status"
+          fi

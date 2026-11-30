@@ -1,0 +1,227 @@
+name: Build APK
+
+# Produces installable APKs from this source tree:
+#   * Guise-<version>-debug.apk    -> debug-signed, installable as-is
+#   * Guise-<version>-release.apk  -> release variant (R8 + resource shrinking), re-signed here
+#
+# Optional repository secrets (Settings > Secrets and variables > Actions):
+#   GUISE_KEYSTORE_BASE64   base64 of a .jks/.keystore file
+#   GUISE_KEYSTORE_PASSWORD keystore password
+#   GUISE_KEY_ALIAS         key alias
+#   GUISE_KEY_PASSWORD      key password
+# When the secrets are absent a throw-away key is generated, so the run still succeeds.
+
+on:
+  workflow_dispatch:
+    inputs:
+      variant:
+        description: "APK variant to build"
+        required: true
+        default: both
+        type: choice
+        options: [both, debug, release]
+  push:
+    branches: [main]
+    paths-ignore: ["**.md", "docs/**"]
+    tags: ["v*"]
+  pull_request:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: build-apk-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Build APKs
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Read version
+        id: version
+        shell: bash
+        run: |
+          set -euo pipefail
+          version_code="$(sed -n 's/^versionCode=//p' app/version.properties | tr -d '\r')"
+          version_name="$(sed -n 's/^versionName=//p' app/version.properties | tr -d '\r')"
+          test -n "$version_name"
+          echo "code=$version_code" >> "$GITHUB_OUTPUT"
+          echo "name=$version_name" >> "$GITHUB_OUTPUT"
+          echo "Guise $version_name (versionCode $version_code)"
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Unit tests
+        shell: bash
+        run: |
+          set +e
+          ./gradlew --no-daemon :app:testDebugUnitTest :ktx-xposed:testDebugUnitTest --stacktrace \
+            > "$RUNNER_TEMP/gradle-tests.log" 2>&1
+          status=$?
+          cat "$RUNNER_TEMP/gradle-tests.log"
+          if [[ $status -ne 0 ]]; then
+            details="$(tail -n 18 "$RUNNER_TEMP/gradle-tests.log" | tr '\n' ' ' | cut -c1-4000)"
+            echo "::error title=Unit tests failed::$details"
+            exit "$status"
+          fi
+
+      - name: Build debug APK
+        if: ${{ github.event_name != 'workflow_dispatch' || inputs.variant != 'release' }}
+        shell: bash
+        run: |
+          set +e
+          ./gradlew --no-daemon :app:assembleDebug --stacktrace > "$RUNNER_TEMP/gradle-debug.log" 2>&1
+          status=$?
+          cat "$RUNNER_TEMP/gradle-debug.log"
+          if [[ $status -ne 0 ]]; then
+            details="$(tail -n 18 "$RUNNER_TEMP/gradle-debug.log" | tr '\n' ' ' | cut -c1-4000)"
+            echo "::error title=Debug APK build failed::$details"
+            exit "$status"
+          fi
+
+      - name: Build release APK
+        if: ${{ github.event_name != 'workflow_dispatch' || inputs.variant != 'debug' }}
+        shell: bash
+        run: |
+          set +e
+          ./gradlew --no-daemon :app:assembleRelease --stacktrace > "$RUNNER_TEMP/gradle-release.log" 2>&1
+          status=$?
+          cat "$RUNNER_TEMP/gradle-release.log"
+          if [[ $status -ne 0 ]]; then
+            details="$(tail -n 18 "$RUNNER_TEMP/gradle-release.log" | tr '\n' ' ' | cut -c1-4000)"
+            echo "::error title=Release APK build failed::$details"
+            exit "$status"
+          fi
+
+      - name: Prepare signing key
+        id: signing
+        shell: bash
+        env:
+          KEYSTORE_BASE64: ${{ secrets.GUISE_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.GUISE_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.GUISE_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.GUISE_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          work="$RUNNER_TEMP/signing"
+          mkdir -p "$work"
+          if [[ -n "${KEYSTORE_BASE64:-}" ]]; then
+            printf '%s' "$KEYSTORE_BASE64" | base64 -d > "$work/guise.jks"
+            echo "Using repository signing key."
+            echo "apk_suffix=signed" >> "$GITHUB_OUTPUT"
+            {
+              echo "KEYSTORE=$work/guise.jks"
+              echo "KEYSTORE_PASSWORD=${KEYSTORE_PASSWORD:?GUISE_KEYSTORE_PASSWORD is required with GUISE_KEYSTORE_BASE64}"
+              echo "KEY_ALIAS=${KEY_ALIAS:?GUISE_KEY_ALIAS is required with GUISE_KEYSTORE_BASE64}"
+              echo "KEY_PASSWORD=${KEY_PASSWORD:-$KEYSTORE_PASSWORD}"
+            } >> "$GITHUB_ENV"
+          else
+            keytool -genkeypair -v \
+              -keystore "$work/guise.jks" -storetype PKCS12 \
+              -alias guise -keyalg RSA -keysize 2048 -validity 10000 \
+              -storepass guise-ci -keypass guise-ci \
+              -dname "CN=Guise Reborn CI, OU=CI, O=Guise, C=CN" >/dev/null
+            echo "No signing secrets configured; generated a throw-away key."
+            echo "apk_suffix=unsigned-ci" >> "$GITHUB_OUTPUT"
+            {
+              echo "KEYSTORE=$work/guise.jks"
+              echo "KEYSTORE_PASSWORD=guise-ci"
+              echo "KEY_ALIAS=guise"
+              echo "KEY_PASSWORD=guise-ci"
+            } >> "$GITHUB_ENV"
+            {
+              echo "### Signing"
+              echo "The release APK was signed with an ephemeral CI key."
+              echo "Add GUISE_KEYSTORE_BASE64 / GUISE_KEYSTORE_PASSWORD / GUISE_KEY_ALIAS / GUISE_KEY_PASSWORD"
+              echo "to keep a stable signature that can update over-the-air."
+            } >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Zipalign and sign release APK
+        if: ${{ github.event_name != 'workflow_dispatch' || inputs.variant != 'debug' }}
+        shell: bash
+        env:
+          VERSION_NAME: ${{ steps.version.outputs.name }}
+          APK_SUFFIX: ${{ steps.signing.outputs.apk_suffix }}
+        run: |
+          set -euo pipefail
+          build_tools="$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)"
+          unsigned="app/build/outputs/apk/release/app-release-unsigned.apk"
+          test -s "$unsigned"
+          mkdir -p dist
+          out="dist/Guise-${VERSION_NAME}-release-${APK_SUFFIX}.apk"
+          "${build_tools}/zipalign" -p -f 4 "$unsigned" dist/aligned.apk
+          "${build_tools}/apksigner" sign \
+            --ks "$KEYSTORE" --ks-pass "pass:${KEYSTORE_PASSWORD}" \
+            --ks-key-alias "$KEY_ALIAS" --key-pass "pass:${KEY_PASSWORD}" \
+            --min-sdk-version 29 \
+            --v1-signing-enabled true --v2-signing-enabled true --v3-signing-enabled true \
+            --out "$out" dist/aligned.apk
+          rm -f dist/aligned.apk
+          "${build_tools}/apksigner" verify --print-certs "$out"
+          echo "Signed: $out"
+
+      - name: Collect debug APK
+        if: ${{ github.event_name != 'workflow_dispatch' || inputs.variant != 'release' }}
+        shell: bash
+        env:
+          VERSION_NAME: ${{ steps.version.outputs.name }}
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          cp app/build/outputs/apk/debug/app-debug.apk "dist/Guise-${VERSION_NAME}-debug.apk"
+
+      - name: Inspect APKs
+        shell: bash
+        run: |
+          set -euo pipefail
+          build_tools="$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)"
+          {
+            echo "## Guise ${{ steps.version.outputs.name }} (${{ steps.version.outputs.code }})"
+            echo
+            echo "| APK | Size | SHA-256 |"
+            echo "| --- | ---: | --- |"
+          } >> "$GITHUB_STEP_SUMMARY"
+          for apk in dist/*.apk; do
+            badging="$("${build_tools}/aapt2" dump badging "$apk" 2>/dev/null | sed -n 1p)"
+            echo "**$(basename "$apk")** — $badging" >> "$GITHUB_STEP_SUMMARY"
+            echo "| $(basename "$apk") | $(du -h "$apk" | cut -f1) | $(sha256sum "$apk" | cut -d' ' -f1) |" >> "$GITHUB_STEP_SUMMARY"
+            ls -l "$apk"
+            sha256sum "$apk"
+          done
+          echo
+
+      - name: Upload APKs
+        uses: actions/upload-artifact@v4
+        with:
+          name: Guise-${{ steps.version.outputs.name }}-apk
+          path: dist/*.apk
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Attach APKs to the release
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if ! gh release view "${GITHUB_REF_NAME}" >/dev/null 2>&1; then
+            gh release create "${GITHUB_REF_NAME}" --title "Guise ${GITHUB_REF_NAME#v}" --generate-notes
+          fi
+          for apk in dist/*.apk; do
+            gh release upload "${GITHUB_REF_NAME}" "$apk" --clobber
+          done

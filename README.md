@@ -324,6 +324,17 @@ sdk.dir=D\:\\AndroidSDK
 .\gradlew.bat :guise-test:assembleDebug :guise-test:lintDebug
 ```
 
+一键出包（Linux/macOS，自动 `zipalign` 与 `apksigner` 签名，产物落到 `dist/`）：
+
+```bash
+./tools/build-apk.sh          # Debug APK，可直接安装
+./tools/build-apk.sh both     # Debug + Release
+```
+
+`app` 模块没有配置 `signingConfigs`，`assembleRelease` 产出的是**未签名** APK，必须自行签名后才能安装；通过 `GUISE_KEYSTORE`、`GUISE_KEYSTORE_PASSWORD`、`GUISE_KEY_ALIAS`、`GUISE_KEY_PASSWORD` 指定正式密钥，未指定时会生成一次性密钥。
+
+不装本地环境也可用 GitHub Actions：`.github/workflows/build-apk.yml` 会跑单元测试、构建 Debug/Release APK、签名并上传 artifact，推送 `v*` tag 时还会把 APK 挂到 Release（需在仓库 Actions 页面启用 Actions，并按需配置上述四个签名 secret）。项目结构、打包链路、产物校验与常见安装问题见 [docs/apk-packaging.md](docs/apk-packaging.md)。
+
 ## 开放源代码许可
 
 应用内可在“设置 → 开放源代码许可”查看项目、数据来源和许可证，并打开项目主页或许可证原文：

@@ -181,6 +181,12 @@
     <string name="import_failed">Import failed: %1$s</string>
     <string name="export_success">Export successful: %1$s</string>
     <string name="export_failed">Export failed: %1$s</string>
+    <string name="app_config_backup_export">Export checked app configurations</string>
+    <string name="app_config_backup_import">Import app configuration backup</string>
+    <string name="app_config_backup_nothing_to_export">There are no checked apps with saved configurations</string>
+    <string name="app_config_backup_confirm_title">Restore app configurations?</string>
+    <string name="app_config_backup_confirm_message">Import %1$d app configurations; %2$d will replace existing configurations. App enabled states will also be restored. Backups may contain sensitive values such as device identifiers and location; only import files from trusted sources.</string>
+    <string name="app_config_backup_import_success">Restored %1$d app configurations</string>
     <string name="save_success">Saved successfully: %1$s</string>
     <string name="save_failed">Save failed: %1$s</string>
     <string name="exclusive_template_app_not_installed">The target app for this exclusive template is not installed. Install it first.</string>
