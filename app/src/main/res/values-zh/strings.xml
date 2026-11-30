@@ -164,6 +164,12 @@
     <string name="import_failed">导入失败：%1$s</string>
     <string name="export_success">导出成功：%1$s</string>
     <string name="export_failed">导出失败：%1$s</string>
+    <string name="app_config_backup_export">导出已勾选应用配置</string>
+    <string name="app_config_backup_import">导入应用配置备份</string>
+    <string name="app_config_backup_nothing_to_export">当前没有已勾选且已保存配置的应用</string>
+    <string name="app_config_backup_confirm_title">恢复应用配置？</string>
+    <string name="app_config_backup_confirm_message">将导入 %1$d 个应用配置，其中 %2$d 个会覆盖现有配置。应用启用状态也会恢复。备份可能包含设备标识和位置等敏感参数，请确认文件来源可信。</string>
+    <string name="app_config_backup_import_success">已恢复 %1$d 个应用配置</string>
     <string name="save_success">保存成功：%1$s</string>
     <string name="save_failed">保存失败：%1$s</string>
     <string name="exclusive_template_app_not_installed">该专属模板的目标应用未安装，请先安装目标应用</string>
