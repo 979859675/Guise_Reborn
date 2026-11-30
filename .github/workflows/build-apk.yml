@@ -64,17 +64,15 @@ jobs:
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
 
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
       - name: Install SDK components required by the build
         shell: bash
         run: |
           set -euo pipefail
           # compileSdk 37 / build-tools 37.0.0 are pinned in the Gradle files.
-          sdkmanager="${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager"
-          if [[ ! -x "$sdkmanager" ]]; then
-            sdkmanager="$(command -v sdkmanager)"
-          fi
-          yes | "$sdkmanager" --licenses >/dev/null 2>&1 || true
-          "$sdkmanager" "platforms;android-37" "build-tools;37.0.0" >/dev/null
+          sdkmanager --install "platforms;android-37" "build-tools;37.0.0"
           echo "SDK ready: ${ANDROID_HOME}"
 
       - name: Unit tests
