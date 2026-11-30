@@ -64,46 +64,6 @@ jobs:
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
 
-      - name: Install SDK components required by the build
-        shell: bash
-        run: |
-          set -euo pipefail
-          # Hosted images keep sdkmanager under a versioned cmdline-tools directory,
-          # not necessarily under cmdline-tools/latest or on PATH.
-          sdk_root="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
-          if [[ ! -d "$sdk_root" ]]; then
-            echo "::error title=Android SDK missing::ANDROID_HOME='${ANDROID_HOME:-unset}', ANDROID_SDK_ROOT='${ANDROID_SDK_ROOT:-unset}', tried '$sdk_root'"
-            exit 1
-          fi
-          export ANDROID_HOME="$sdk_root"
-          export ANDROID_SDK_ROOT="$sdk_root"
-          sdkmanager="$(find "$sdk_root/cmdline-tools" -type f -name sdkmanager -print 2>/dev/null | sort -V | tail -n 1)"
-          if [[ -z "$sdkmanager" && -x "$sdk_root/tools/bin/sdkmanager" ]]; then
-            sdkmanager="$sdk_root/tools/bin/sdkmanager"
-          fi
-          if [[ -z "$sdkmanager" ]]; then
-            candidates="$(find "$sdk_root" -maxdepth 5 -type f -name sdkmanager -print 2>/dev/null | tr '\n' ' ')"
-            echo "::error title=sdkmanager not found::SDK root '$sdk_root'; candidates: ${candidates:-none}"
-            exit 1
-          fi
-          missing_packages=()
-          [[ -d "$sdk_root/platforms/android-37" ]] || missing_packages+=("platforms;android-37")
-          [[ -d "$sdk_root/build-tools/37.0.0" ]] || missing_packages+=("build-tools;37.0.0")
-          if (( ${#missing_packages[@]} > 0 )); then
-            yes | "$sdkmanager" --licenses >/dev/null 2>&1 || true
-            if ! "$sdkmanager" --channel=3 --install "${missing_packages[@]}" \
-                > "$RUNNER_TEMP/android-sdk-install.log" 2>&1; then
-              details="$(tr '\r' '\n' < "$RUNNER_TEMP/android-sdk-install.log" | tail -n 20 | tr '\n' ' ' | cut -c1-3000)"
-              echo "::error title=Android SDK install failed::packages=${missing_packages[*]}; $details"
-              cat "$RUNNER_TEMP/android-sdk-install.log"
-              exit 1
-            fi
-            cat "$RUNNER_TEMP/android-sdk-install.log"
-          else
-            echo "Android 37 platform and build-tools 37.0.0 are already installed."
-          fi
-          echo "SDK ready: ${ANDROID_HOME} (sdkmanager: ${sdkmanager})"
-
       - name: Unit tests
         shell: bash
         run: |
